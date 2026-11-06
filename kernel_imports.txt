@@ -1,0 +1,116 @@
+277 RtlEnterCriticalSection@4
+294 RtlLeaveCriticalSection@4
+166 MmAllocateContiguousMemoryEx@20
+180 MmQueryAllocationSize@4
+182 MmSetAddressProtect@12
+171 MmFreeContiguousMemory@4
+179 MmQueryAddressProtect@4
+301 RtlNtStatusToDosError@4
+308 RtlUnicodeStringToAnsiString@12
+184 NtAllocateVirtualMemory@20
+199 NtFreeVirtualMemory@12
+217 NtQueryVirtualMemory@8
+181 MmQueryStatistics@4
+178 MmPersistContiguousMemory@12
+165 MmAllocateContiguousMemory@4
+164 LaunchDataPage
+ 49 HalReturnToFirmware@4
+279 RtlEqualString@12
+289 RtlInitAnsiString@8
+327 XeLoadSection@4
+328 XeUnloadSection@4
+187 NtClose@4
+226 NtSetInformationFile@20
+207 NtQueryDirectoryFile@40
+202 NtOpenFile@24
+210 NtQueryFullAttributesFile@8
+ 37 FscSetCacheSize@4
+233 NtWaitForSingleObject@12
+219 NtReadFile@32
+236 NtWriteFile@32
+211 NtQueryInformationFile@20
+218 NtQueryVolumeInformationFile@20
+198 NtFlushBuffersFile@8
+200 NtFsControlFile@40
+196 NtDeviceIoControlFile@40
+250 @ObfDereferenceObject@4
+246 ObReferenceObjectByHandle@12
+ 71 IoFileObjectType
+128 KeQuerySystemTime@4
+156 KeTickCount
+225 NtSetEvent@8
+145 KeSetEvent@12
+113 KeInitializeTimerEx@8
+159 KeWaitForSingleObject@20
+ 97 KeCancelTimer@4
+143 KeSetBasePriorityThread@8
+259 PsThreadObjectType
+231 NtSuspendThread@8
+224 NtResumeThread@8
+302 RtlRaiseException@4
+238 NtYieldExecution@0
+258 PsTerminateSystemThread@4
+255 PsCreateSystemThreadEx@40
+ 40 HalDiskCachePartitionCount
+ 67 IoCreateSymbolicLink@8
+215 NtQuerySymbolicLinkObject@12
+203 NtOpenSymbolicLinkObject@8
+ 69 IoDeleteSymbolicLink@4
+190 NtCreateFile@36
+336 XcSHAUpdate@12
+335 XcSHAInit@4
+337 XcSHAFinal@8
+323 XboxHDKey
+325 XboxSignatureKey
+354 XboxAlternateSignatureKeys
+ 87 @IofCompleteRequest@8
+119 KeInsertQueueDpc@12
+107 KeInitializeDpc@12
+161 @KfLowerIrql@4
+357 IdexChannelObject
+129 KeRaiseIrqlToDpcLevel@0
+269 RtlCompareMemoryUlong@12
+291 RtlInitializeCriticalSection@4
+ 24 ExQueryNonVolatileSetting@20
+326 XeImageFileName
+189 NtCreateEvent@16
+ 16 ExEventObjectType
+192 NtCreateMutant@12
+221 NtReleaseMutant@8
+234 NtWaitForSingleObjectEx@16
+235 NtWaitForMultipleObjectsEx@24
+ 99 KeDelayExecutionThread@12
+344 XcVerifyPKCS1Signature@12
+355 XePublicKeyData
+322 XboxHardwareInfo
+ 47 HalRegisterShutdownNotification@8
+356 HalBootSMCVideoMode
+324 XboxKrnlVersion
+340 XcHMAC@28
+149 KeSetTimer@16
+360 HalInitiateShutdown@0
+  1 AvGetSavedDataAddress@0
+  2 AvSendTVEncoderOption@16
+  3 AvSetDisplayMode@24
+  4 AvSetSavedDataAddress@4
+ 46 HalReadWritePCISpace@24
+ 98 KeConnectInterrupt@4
+109 KeInitializeInterrupt@28
+ 44 HalGetInterruptVector@8
+100 KeDisconnectInterrupt@4
+  8 DbgPrint
+168 MmClaimGpuInstanceMemory@8
+151 KeStallExecutionProcessor@4
+312 RtlUnwind@16
+ 95 KeBugCheck@4
+160 @KfRaiseIrql@4
+139 KeRestoreFloatingPointState@4
+142 KeSaveFloatingPointState@4
+ 15 ExAllocatePoolWithTag@8
+ 17 ExFreePool@4
+173 MmGetPhysicalAddress@4
+175 MmLockUnlockBufferPages@12
+176 MmLockUnlockPhysicalPage@8
+ 23 ExQueryPoolBlockSize@4
+137 KeRemoveQueueDpc@4
+153 KeSynchronizeExecution@12

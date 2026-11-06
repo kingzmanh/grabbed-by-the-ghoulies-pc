@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghoulies Character Viewer</title>
+<style>
+  :root { --bg:#14121a; --panel:#1d1a25; --line:#2e2a3a; --text:#e9e4f2; --dim:#9a92ad; --accent:#9be22d; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,Segoe UI,sans-serif; overflow:hidden; }
+  #app { display:flex; height:100%; }
+  #side { width:300px; min-width:300px; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  #side h1 { font-size:16px; margin:14px 14px 4px; color:var(--accent); letter-spacing:.3px; }
+  #count { margin:0 14px 10px; color:var(--dim); font-size:12px; }
+  #tabs { display:flex; gap:4px; margin:0 10px 10px; }
+  #tabs button { flex:1; background:#15131b; color:var(--dim); border:1px solid var(--line); border-radius:6px; padding:6px 4px; cursor:pointer; font:inherit; font-size:12px; line-height:1.2; }
+  #tabs button.on { color:#fff; border-color:var(--accent); background:#26301d; }
+  #tabs button small { display:block; font-size:10px; color:var(--dim); }
+  .badge { font-size:10px; color:#14121a; background:#f0b33c; border-radius:4px; padding:0 4px; margin-left:6px; }
+  #search { margin:0 14px 10px; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:#15131b; color:var(--text); outline:none; }
+  #search:focus { border-color:var(--accent); }
+  #list { flex:1; overflow:auto; padding:0 6px 10px; }
+  .item { padding:6px 10px; border-radius:5px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#cfc8dd; }
+  .item:hover { background:#272236; }
+  .item.sel { background:#33402a; color:#fff; }
+  .item small { color:var(--dim); margin-left:6px; }
+  #view { flex:1; position:relative; }
+  canvas { display:block; }
+  #hud { position:absolute; left:14px; top:12px; pointer-events:none; }
+  #hud .name { font-size:20px; font-weight:600; }
+  #hud .meta { color:var(--dim); font-size:12px; margin-top:2px; }
+  #tools { position:absolute; right:12px; top:12px; display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; max-width:60%; }
+  #tools button { background:#221e2c; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; font:inherit; font-size:12px; }
+  #tools button.on { border-color:var(--accent); color:var(--accent); }
+  #help { position:absolute; left:14px; bottom:10px; color:var(--dim); font-size:12px; pointer-events:none; }
+  #loading { position:absolute; inset:0; display:none; align-items:center; justify-content:center; color:var(--dim); pointer-events:none; }
+  #err { position:absolute; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:40px; color:#ff9b9b; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h1>Ghoulies Characters</h1>
+    <div id="tabs">
+      <button data-set="main" class="on">Main game<small>retail</small></button>
+      <button data-set="p826">Prototype 8-26<small>Aug 26, 2003</small></button>
+      <button data-set="p828">Prototype 8-28<small>Aug 28, 2003</small></button>
+    </div>
+    <div id="count"></div>
+    <input id="search" placeholder="Search…  (press / )" autocomplete="off">
+    <div id="list"></div>
+  </div>
+  <div id="view">
+    <div id="hud"><div class="name" id="name"></div><div class="meta" id="meta"></div></div>
+    <div id="tools">
+      <button id="bTex" class="on">Textures</button>
+      <button id="bCel" class="on">Cel shading</button>
+      <button id="bVc" class="on">Vertex colours</button>
+      <button id="bWire">Wireframe</button>
+      <button id="bRot">Auto-rotate</button>
+      <button id="bGrid" class="on">Floor</button>
+      <button id="bBg">Light background</button>
+      <button id="bShadow">Shadow meshes</button>
+    </div>
+    <div id="help">↑ / ↓ switch character · drag to orbit · right-drag to pan · wheel to zoom · F reframe</div>
+    <div id="loading">Loading…</div>
+    <div id="err"></div>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const bgDark = new THREE.Color(0x14121a), bgLight = new THREE.Color(0xc9c4d4);
+scene.background = bgDark;
+const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 5000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3048, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(3, 5, 4); scene.add(sun);
+const grid = new THREE.GridHelper(1, 20, 0x4a4360, 0x2c2838); scene.add(grid);
+
+const state = { tex: true, cel: true, vc: true, wire: false, rot: false };
+const loader = new GLTFLoader();
+const cache = new Map();
+// model sets: the retail disc and the two prototypes (each prototype's characters live in its own folder)
+const SETS = {
+  main: { label: 'Main game', base: 'models/' },
+  p826: { label: 'Prototype 8-26', base: '../../Prototype 8-26/Characters/' },
+  p828: { label: 'Prototype 8-28', base: '../../Prototype 8-28/Characters/' },
+};
+let curSet = 'main'; const setLists = {}; let retailNames = new Set();
+let models = [], filtered = [], cur = -1, curObj = null, reqId = 0, showShadows = false;
+
+function load(m) {
+  const key = curSet + '/' + m.name, base = SETS[curSet].base;
+  if (!cache.has(key)) cache.set(key, new Promise((res, rej) => loader.load(encodeURI(base + m.name + '.glb'), g => res(g), undefined, rej)));
+  return cache.get(key);
+}
+
+// The game's look: colour = texture (if any) x material colour x vertex colour x cel ramp looked up by the lighting term.
+// Each material's RARE_celmap0 is a 256x2 strip running from its shadow colour to its lit colour.
+const whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); whiteTex.needsUpdate = true;
+const greyRamp = (() => { const a = new Uint8Array(256 * 4); for (let i = 0; i < 256; i++) { const v = i < 100 ? 120 : 255; a.set([v, v, v, 255], i * 4); }
+  const t = new THREE.DataTexture(a, 256, 1); t.needsUpdate = true; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const celVS = `
+  varying vec2 vUv; varying vec3 vN; varying vec3 vCol;
+  void main() {
+    vUv = uv; vN = normalize(normalMatrix * normal);
+    #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
+    vCol = color.rgb;
+    #else
+    vCol = vec3(1.0);
+    #endif
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const celFS = `
+  uniform sampler2D map; uniform sampler2D ramp; uniform float alphaTest; uniform float useCel; uniform vec3 matColor;
+  varying vec2 vUv; varying vec3 vN; varying vec3 vCol;
+  void main() {
+    vec4 base = texture2D(map, vUv);
+    if (base.a < alphaTest) discard;
+    vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+    float ndl = dot(n, normalize(vec3(0.35, 0.55, 0.75)));
+    float u = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+    vec3 light = useCel > 0.5 ? texture2D(ramp, vec2(u, 0.25)).rgb : vec3(0.35 + 0.65 * max(ndl, 0.0));
+    gl_FragColor = vec4(base.rgb * matColor * vCol * light, 1.0);
+    #include <colorspace_fragment>
+  }`;
+function makeMaterial(src) {
+  const map = state.tex && src.map ? src.map : whiteTex;
+  const ramp = src.userData._ramp || greyRamp;
+  const vc = state.vc && !!src.vertexColors;
+  const m = new THREE.ShaderMaterial({
+    uniforms: { map: { value: map }, ramp: { value: ramp }, alphaTest: { value: src.alphaTest || 0 }, useCel: { value: state.cel ? 1 : 0 }, matColor: { value: src.color ? src.color.clone() : new THREE.Color(1, 1, 1) } },
+    vertexShader: celVS, fragmentShader: celFS, side: THREE.DoubleSide, wireframe: state.wire, vertexColors: vc });
+  return m;
+}
+
+async function prepare(gltf) {
+  if (gltf._prepared) return;
+  gltf._prepared = true;
+  const json = gltf.parser.json;
+  const jobs = [];
+  gltf.scene.traverse(o => {
+    if (!o.isMesh) return;
+    o.userData._orig = o.material;
+    const mi = gltf.parser.associations.get(o.material)?.materials;
+    const mdef = mi !== undefined ? json.materials[mi] : null;
+    const cel = mdef && mdef.extras && mdef.extras.celmap;
+    if (cel !== undefined) {
+      jobs.push(gltf.parser.getDependency('texture', cel).then(t => {
+        t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace;
+        t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
+        o.material.userData._ramp = t;
+      }));
+    }
+  });
+  await Promise.all(jobs);
+}
+
+function applyMaterials(obj) {
+  obj.traverse(o => { if (o.isMesh) { const m = makeMaterial(o.userData._orig); o.material = m; } });
+}
+
+function frame(obj) {
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const r = Math.max(size.x, size.y, size.z) || 1;
+  controls.target.copy(c);
+  camera.position.set(c.x + r * 0.15, c.y + r * 0.1, c.z + r * 1.9);
+  camera.near = r / 200; camera.far = r * 100; camera.updateProjectionMatrix();
+  grid.scale.setScalar(r * 2.2); grid.position.set(c.x, box.min.y, c.z);
+}
+
+async function show(i) {
+  if (!filtered.length) return;
+  i = (i + filtered.length) % filtered.length;
+  cur = i;
+  const m = filtered[i];
+  document.querySelectorAll('.item').forEach((el, k) => el.classList.toggle('sel', k === i));
+  const el = document.querySelectorAll('.item')[i]; if (el) el.scrollIntoView({ block: 'nearest' });
+  document.getElementById('name').textContent = m.name.replace(/^actor_/, '');
+  const only = curSet !== 'main' && !retailNames.has(m.name) ? ' · not in the final game' : '';
+  document.getElementById('meta').textContent = `${SETS[curSet].label} · ${m.tris.toLocaleString()} triangles · ${m.textures} textures · ${m.bundle}${only}`;
+  const id = ++reqId;
+  document.getElementById('loading').style.display = cache.has(curSet + '/' + m.name) ? 'none' : 'flex';
+  try {
+    const g = await load(m); await prepare(g);
+    if (id !== reqId) return;
+    if (curObj) scene.remove(curObj);
+    curObj = g.scene; applyMaterials(curObj); scene.add(curObj); frame(curObj);
+    document.getElementById('err').style.display = 'none';
+  } catch (e) {
+    if (id === reqId) { const er = document.getElementById('err'); er.style.display = 'flex'; er.textContent = 'Could not load ' + m.name + ': ' + e; }
+  }
+  document.getElementById('loading').style.display = 'none';
+  // warm the neighbours so switching is instant
+  [i + 1, i - 1, i + 2].forEach(k => { const n = filtered[(k + filtered.length) % filtered.length]; if (n) load(n).catch(() => {}); });
+}
+
+function buildList() {
+  const q = document.getElementById('search').value.toLowerCase().trim();
+  filtered = models.filter(m => (!q || m.name.toLowerCase().includes(q)) && (showShadows || !m.name.startsWith('actor_shadow_')));
+  const list = document.getElementById('list'); list.innerHTML = '';
+  filtered.forEach((m, k) => {
+    const d = document.createElement('div'); d.className = 'item';
+    const badge = curSet !== 'main' && !retailNames.has(m.name) ? '<span class="badge">PROTO ONLY</span>' : '';
+    d.innerHTML = `${m.name.replace(/^actor_/, '')}<small>${m.tris}</small>${badge}`;
+    d.onclick = () => show(k); list.appendChild(d);
+  });
+  document.getElementById('count').textContent = `${SETS[curSet].label}: ${filtered.length} of ${models.length} models`;
+}
+
+function toggle(btn, key, after) {
+  const b = document.getElementById(btn);
+  b.onclick = () => { state[key] = !state[key]; b.classList.toggle('on', state[key]); after && after(); b.blur(); };
+}
+toggle('bTex', 'tex', () => curObj && applyMaterials(curObj));
+toggle('bCel', 'cel', () => curObj && applyMaterials(curObj));
+toggle('bVc', 'vc', () => curObj && applyMaterials(curObj));
+toggle('bWire', 'wire', () => curObj && applyMaterials(curObj));
+toggle('bRot', 'rot', () => { controls.autoRotate = state.rot; });
+document.getElementById('bGrid').onclick = e => { grid.visible = !grid.visible; e.target.classList.toggle('on', grid.visible); e.target.blur(); };
+document.getElementById('bBg').onclick = e => { const l = scene.background === bgDark; scene.background = l ? bgLight : bgDark; e.target.classList.toggle('on', l); e.target.blur(); };
+
+document.getElementById('bShadow').onclick = e => { showShadows = !showShadows; e.target.classList.toggle('on', showShadows); e.target.blur(); const nm = filtered[cur] && filtered[cur].name; buildList(); show(Math.max(0, filtered.findIndex(m => m.name === nm))); };
+const search = document.getElementById('search');
+search.oninput = () => { buildList(); show(0); };
+window.addEventListener('keydown', e => {
+  if (e.key === '/' && document.activeElement !== search) { e.preventDefault(); search.focus(); return; }
+  if (e.key === 'ArrowDown') { e.preventDefault(); show(cur + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); show(cur - 1); }
+  else if (e.key === 'PageDown') { e.preventDefault(); show(cur + 10); }
+  else if (e.key === 'PageUp') { e.preventDefault(); show(cur - 10); }
+  else if ((e.key === 'f' || e.key === 'F') && document.activeElement !== search && curObj) frame(curObj);
+  else if (e.key === 'Escape') search.blur();
+});
+
+function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+window.addEventListener('resize', resize); resize();
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+async function getList(set) {
+  if (!setLists[set]) setLists[set] = fetch(encodeURI(SETS[set].base + 'index.json')).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+  return setLists[set];
+}
+async function switchSet(set) {
+  const prev = filtered[cur] && filtered[cur].name;
+  curSet = set;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.set === set));
+  try {
+    models = await getList(set);
+    document.getElementById('err').style.display = 'none';
+  } catch (e) {
+    models = []; buildList();
+    const er = document.getElementById('err'); er.style.display = 'flex';
+    er.textContent = SETS[set].label + ': no characters found (' + SETS[set].base + 'index.json). Run export_models.py for it, and open the viewer with View Characters.bat.';
+    if (curObj) { scene.remove(curObj); curObj = null; }
+    return;
+  }
+  buildList();
+  let i = filtered.findIndex(m => m.name === prev); if (i < 0) i = filtered.findIndex(m => m.name === 'actor_boy');
+  show(Math.max(0, i));
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { b.blur(); switchSet(b.dataset.set); });
+getList('main').then(l => { retailNames = new Set(l.map(m => m.name)); }).catch(() => {}).finally(() => switchSet('main'));
+</script>
+</body>
+</html>
