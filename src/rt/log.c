@@ -19,7 +19,7 @@ void fatal(const char *fmt, ...) {
     char buf[2048]; va_list ap; va_start(ap, fmt);
     _vsnprintf(buf, sizeof(buf) - 1, fmt, ap); va_end(ap); buf[sizeof(buf) - 1] = 0;
     LOG("FATAL: %s", buf);
-    MessageBoxA(0, buf, GAME_NAME_A " - error", MB_ICONERROR);
+    if (!ini_int(L"debug", L"hidden", 0)) MessageBoxA(0, buf, GAME_NAME_A " - error", MB_ICONERROR);
     TerminateProcess(GetCurrentProcess(), 3);
     for (;;) {}
 }

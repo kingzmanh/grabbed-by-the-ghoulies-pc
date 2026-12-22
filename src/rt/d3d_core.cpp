@@ -83,7 +83,7 @@ static RTEntry *rt_get(XSurf *s, int depth) {
     UINT w, h; surf_dims((XPixC *)s, &w, &h);
     if (e && e->w == w && e->h == h && e->is_depth == depth) return e;
     if (e) { if (e->tex) e->tex->Release(); if (e->surf) e->surf->Release(); e->tex = nullptr; e->surf = nullptr; }
-    RTEntry n = { s->Data, w, h, nullptr, nullptr, depth, (int)XFMT_FORMAT(s->Format) };
+    RTEntry n = { s->Data, w, h, nullptr, nullptr, depth, (int)XFMT_FORMAT(s->Format), 0, 0 };
     UINT sw = (UINT)(w * g_rscale_x), sh = (UINT)(h * g_rscale);
     HRESULT hr;
     if (depth) hr = g_dev->CreateDepthStencilSurface(sw, sh, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, FALSE, &n.surf, NULL);
@@ -100,7 +100,9 @@ static RTEntry *rt_get(XSurf *s, int depth) {
 
 static IDirect3DSurface9 *color_surface(XSurf *s) {
     if (!s || s == &g_backbuf || s->Data == g_backbuf.Data) return g_main_rt;
-    RTEntry *e = rt_get(s, 0); return e ? e->surf : g_main_rt;
+    RTEntry *e = rt_get(s, 0);
+    if (e && e->locked) rt_sync_writes(e, (XPixC *)s);
+    return e ? e->surf : g_main_rt;
 }
 static IDirect3DSurface9 *depth_surface(XSurf *s) {
     if (!s) return nullptr;
@@ -359,12 +361,21 @@ static bool upload_vertices(XVShader *vs, UINT first, UINT count, UINT *vb_off, 
     float *dst;
     if (FAILED(g_dvb->Lock(g_dvb_pos, bytes, (void **)&dst, flags))) return false;
     int slot[16]; UINT k = 0; for (int r = 0; r < 16; r++) if (mask & (1u << r)) slot[r] = k++;
+    /* The Xbox addresses linear textures in texels. The generated pixel shaders scale the coordinates (d3d_psh.cpp);
+     * D3D9's fixed function has no shader, so scale them here. Texture coordinate set t belongs to stage t. */
+    float tex_scale[4][2]; bool scale_tex = false;
+    if (!g_pshader && (!vs || vs->program.empty())) for (int t = 0; t < 4; t++) {
+        DWORD sz = g_textures[t] ? g_textures[t]->Size : 0;
+        tex_scale[t][0] = sz ? 1.0f / ((sz & 0xFFF) + 1) : 1.0f; tex_scale[t][1] = sz ? 1.0f / (((sz >> 12) & 0xFFF) + 1) : 1.0f;
+        if (sz) scale_tex = true;
+    }
     __try {
         for (UINT v = 0; v < count; v++) {
             float *o = dst + v * nregs * 4;
             for (int i = 0; i < ne; i++) {
                 float *d = o + slot[els[i].reg] * 4;
                 vtype_read(els[i].xtype, els[i].base + (size_t)(first + v) * els[i].stride + els[i].offset, d);
+                if (scale_tex && els[i].reg >= 9 && els[i].reg < 13) { d[0] *= tex_scale[els[i].reg - 9][0]; d[1] *= tex_scale[els[i].reg - 9][1]; }
                 if (els[i].reg == 0 && !vs && (g_vshader & 0xE) == 4 && (g_rscale != 1.0f || g_rscale_x != 1.0f || g_pillar_active)) { if (g_pillar_active) d[0] = (d[0] - g_pb_x0) * g_pb_k; d[0] *= g_rscale_x; d[1] *= g_rscale; }
             }
         }
@@ -796,6 +807,7 @@ static XSurf *STDC GetSurfaceLevel2(XPixC *t, UINT level) {
     return s;
 }
 static void readback_if_rt(XPixC *p, UINT level);
+uint64_t xtex_mem_hash(XPixC *p);
 static void lock_common(XPixC *p, UINT level, D3DLOCKED_RECT *lr, const RECT *rc) {
     readback_if_rt(p, level);
     TexInfo ti; xtex_info(p->Format, p->Size, &ti);
@@ -922,7 +934,12 @@ static void readback_rt(XSurf *s) {
 static void readback_if_rt(XPixC *p, UINT level) {
     if (!g_dev || level) return;
     RTEntry *e = rt_find(p->Data);
-    if (e && !e->is_depth && e->surf) { readback_mem(e->surf, p); static int n; if (n++ < 10) LOG("readback of render target %08lX on lock", p->Data); }
+    if (e && !e->is_depth && e->surf) {
+        if (e->locked) return;   /* nothing was rendered since the last lock: the memory is newer */
+        readback_mem(e->surf, p);
+        e->locked = 1; e->locked_hash = xtex_mem_hash(p);
+        static int n; if (n++ < 10) LOG("readback of render target %08lX on lock", p->Data);
+    }
 }
 
 static void swz_offsets(UINT w, UINT h, std::vector<UINT> &xo, std::vector<UINT> &yo) {
@@ -1429,11 +1446,17 @@ static DWORD STDC Swap(DWORD flags) {
     /* frame pacing on the 60 Hz vblank counter, like the Xbox flip: wait until `interval` vblanks have
      * passed since the previous swap; the next vblank callback then reports D3DVBLANK_SWAPDONE. */
     {
-        DWORD interval = g_presentation_interval >= 2 ? 2 : 1;
+#ifdef DEMOS_RUNTIME
+        DWORD interval = g_presentation_interval >= 2 ? 2 : 1;   /* the frame rate option is for the game */
+#else
+        DWORD interval = g_presentation_interval >= 2 && !g_cfg.fps60 ? 2 : 1;
+#endif
         static DWORD last_vb;
         while ((LONG)(g_vblank_count - (last_vb + interval)) < 0) Sleep(1);
-        last_vb = g_vblank_count;
+        DWORD now_vb = g_vblank_count, took = now_vb - last_vb;
+        last_vb = now_vb;
         g_swap_done_pending = 1;
+        frame_rate_advance(took);
     }
     {   /* fps for the title bar */
         static LARGE_INTEGER t0; static UINT n; LARGE_INTEGER t; QueryPerformanceCounter(&t); n++;
@@ -1471,6 +1494,12 @@ static DWORD WINAPI vblank_thread(void *) {
     }
 }
 static void STDC SetVerticalBlankCallback(void *cb) { g_vblank_cb = (void (__cdecl *)(void *))cb; LOG("SetVerticalBlankCallback(%p)", cb); }
+/* D3DFIELD_STATUS: field (3 = progressive), vertical blanks so far */
+static void STDC GetDisplayFieldStatus(DWORD *s) { s[0] = 3; s[1] = g_vblank_count; }
+/* D3DDISPLAYMODE: width, height, refresh rate, flags, format (X8R8G8B8 linear) */
+static void STDC GetDisplayMode(DWORD *m) { m[0] = g_bb_w; m[1] = g_bb_h; m[2] = 60; m[3] = 0; m[4] = 0x1E; }
+static HRESULT STDC PersistDisplay(void) { return S_OK; }   /* keeps the last picture up while another program starts */
+static void *STDC AllocContiguousMemory(DWORD size, DWORD attr) { return mm_alloc_contiguous(size, 0x1000); }
 static void STDC BlockUntilVerticalBlank(void) { DWORD v = g_vblank_count; while (g_vblank_count == v) Sleep(1); }
 static DWORD STDC InsertFence(void) { return ++g_fence; }
 static void STDC BlockOnFence(DWORD f) {}
@@ -1524,8 +1553,15 @@ static HRESULT STDC Direct3D_CreateDevice(UINT adapter, DWORD type, HWND hwnd, D
     d.BackBufferWidth = g_bbuf_w; d.BackBufferHeight = g_bbuf_h;
     d.BackBufferFormat = D3DFMT_X8R8G8B8; d.BackBufferCount = 1; d.SwapEffect = D3DSWAPEFFECT_DISCARD;
     d.hDeviceWindow = g_hwnd; d.Windowed = TRUE; d.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
-    HRESULT hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, g_hwnd,
-        D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED | D3DCREATE_FPU_PRESERVE, &d, &g_dev);
+    /* "device lost" here means the display is not available for a moment (another program is just leaving or entering
+     * full screen, the screen is locked): wait for it */
+    HRESULT hr;
+    for (int tries = 0; ; tries++) {
+        hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, g_hwnd,
+            D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED | D3DCREATE_FPU_PRESERVE, &d, &g_dev);
+        if (hr != D3DERR_DEVICELOST || tries >= 60) { if (tries) LOG("CreateDevice: display ready after %d tries, hr=%08lX", tries + 1, (unsigned long)hr); break; }
+        Sleep(250);
+    }
     if (FAILED(hr)) fatal("IDirect3D9::CreateDevice failed %08lX", hr);
     UINT iw = (UINT)(g_bb_w * g_rscale_x), ih = (UINT)(g_bb_h * g_rscale);
     if (!create_targets()) fatal("could not create %ux%u render targets", iw, ih);
@@ -1591,6 +1627,7 @@ static const HookImpl g_d3d_hooks[] = {
     HD(CreatePixelShader), HD(DeletePixelShader), HD(SetPixelShader), HD(SetPixelShaderConstant),
     HD(BeginPush_4), HD(EndPush), HD(Clear), HD(Swap), HD(SetVerticalBlankCallback), HD(BlockUntilVerticalBlank), HD(InsertFence),
     HD(BlockOnFence), HD(IsBusy), HD(SetFlickerFilter), HD(SetSoftDisplayFilter), HD(SetGammaRamp),
+    HD(GetDisplayFieldStatus), HD(GetDisplayMode), HD(PersistDisplay), { "D3D_AllocContiguousMemory", (void *)AllocContiguousMemory },
     { "D3DDevice_Release", (void *)Device_Release }, { "CDevice_KickOff", (void *)KickOff }, { "D3D_KickOffAndWaitForIdle", (void *)KickOff }, { "D3D_BlockOnTime", (void *)Nop2 },
     { "D3D_BlockOnResource", (void *)Nop1 }, { "D3D_SetFence", (void *)SetFence }, { "D3DDevice_MakeSpace", (void *)KickOff },
 };

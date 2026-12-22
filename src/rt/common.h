@@ -81,9 +81,22 @@ typedef struct {
     volatile LONG sfx_boost; /* dB added to effects/voices (22 kHz mono sounds), music untouched */
     volatile LONG stretch43; /* widescreen: stretch the game's 4:3 screens (menus, hint cards) to fill 16:9 */
     volatile LONG widescreen;/* 1 = the game's own 16:9 mode (dashboard "Widescreen" setting); applied at start */
+    volatile LONG fps60;     /* 0 = 30 fps (the title's own presentation interval 2), 1 = 60 fps */
 } GfxCfg;
 extern GfxCfg g_cfg;
 void window_set_title_fps(float fps);
+
+/* ---- 60 fps (frame_rate.c) ---- */
+void frame_rate_advance(uint32_t vblanks);
+void frame_rate_patch_title(void);
+
+/* ---- starting the disc's other program (launch.c) ---- */
+#define LAUNCH_PAGE_SIZE 0x1000
+typedef struct WindowState { WINDOWPLACEMENT place; LONG fullscreen; } WindowState;
+int window_state_get(WindowState *s);
+const void *launch_resume_page(void);
+const WindowState *launch_resume_window(void);
+void launch_other_title(const void *page);
 
 /* ---- paths ---- */
 extern wchar_t g_disc_dir[MAX_PATH];   /* extracted disc root (D:) */

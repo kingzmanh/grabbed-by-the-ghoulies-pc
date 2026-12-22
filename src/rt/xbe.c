@@ -1,7 +1,11 @@
 /* XBE loader: copy sections to their fixed VAs inside the stub-reserved range, keep a relocated
  * copy of the header (the PE header of the stub owns 0x10000) and patch the XAPI reads of it. */
 #include "common.h"
+#ifdef DEMOS_RUNTIME
+#include "gen_tables_demos.h"
+#else
 #include "gen_tables.h"
+#endif
 
 XbeInfo g_xbe;
 #define RD32(p, o) (*(uint32_t *)((uint8_t *)(p) + (o)))

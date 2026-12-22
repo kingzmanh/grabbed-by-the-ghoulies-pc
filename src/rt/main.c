@@ -11,10 +11,11 @@ int ini_int(const wchar_t *section, const wchar_t *key, int def) {
     return (int)GetPrivateProfileIntW(section, key, def, ini);
 }
 
+extern IMAGE_DOS_HEADER __ImageBase;
 static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
-    if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_PRIV_INSTRUCTION ||
-        code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW || code == EXCEPTION_BREAKPOINT) {
+    static volatile LONG logged;
+    if (((code >> 30) == 3 || code == EXCEPTION_BREAKPOINT) && InterlockedIncrement(&logged) <= 40) {   /* every error, C++ exceptions too */
         CONTEXT *c = ep->ContextRecord;
         LOG("EXCEPTION %08lX at eip=%08lX (%s %08lX) eax=%08lX ebx=%08lX ecx=%08lX edx=%08lX esi=%08lX edi=%08lX ebp=%08lX esp=%08lX",
             code, c->Eip,
@@ -25,7 +26,7 @@ static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep) {
         __try { for (int i = 0; i < 24; i++) n += sprintf(line + n, "%08lX ", sp[i]); } __except (1) {}
         line[n] = 0;
         LOG("  stack: %s", line);
-        LOG("  ghoulies.dll base %p, thread %lu", (void *)GetModuleHandleA("ghoulies.dll"), GetCurrentThreadId());
+        LOG("  runtime base %p, thread %lu", (void *)&__ImageBase, GetCurrentThreadId());
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -51,7 +52,7 @@ __declspec(dllexport) int __cdecl RuntimeMain(void *lo, void *hi) {
     g_icon_big = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
     g_icon_small = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     GetModuleFileNameW(NULL, g_exe_dir, MAX_PATH); PathRemoveFileSpecW(g_exe_dir);
-    wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%s\\ghoulies.log", g_exe_dir); log_init(p);
+    wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%s\\" TITLE_LOG, g_exe_dir); log_init(p);
     LOG(GAME_NAME_A " runtime start. reserve %p..%p", lo, hi);
     AddVectoredExceptionHandler(1, crash_handler);
     if (!find_disc()) fatal("Could not find the extracted disc (disc\\default.xbe). Set [paths] disc= in " GAME_NAME_A ".ini");
@@ -61,8 +62,8 @@ __declspec(dllexport) int __cdecl RuntimeMain(void *lo, void *hi) {
 
     DWORD old;
     if (!VirtualProtect(lo, (uint8_t *)hi - (uint8_t *)lo, PAGE_EXECUTE_READWRITE, &old)) fatal("VirtualProtect reserve failed %lu", GetLastError());
-    swprintf(p, MAX_PATH, L"%s\\default.xbe", g_disc_dir);
-    if (!xbe_load(p)) fatal("Failed to load default.xbe");
+    swprintf(p, MAX_PATH, L"%s\\" TITLE_XBE, g_disc_dir);
+    if (!xbe_load(p)) fatal("Failed to load " TITLE_XBE_A);
     thread_init_main();
     kernel_init();
     fs_init();
@@ -73,5 +74,6 @@ __declspec(dllexport) int __cdecl RuntimeMain(void *lo, void *hi) {
     window_init();
     thread_run_xbox_entry();     /* starts the title on its own thread */
     window_message_loop();       /* this thread pumps the window until exit */
+    LOG("window loop ended - exit");
     return 0;
 }

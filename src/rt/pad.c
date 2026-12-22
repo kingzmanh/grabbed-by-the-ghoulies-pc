@@ -112,7 +112,8 @@ static void send_output(PsPad *p, BYTE big, BYTE small_) {
     OVERLAPPED ov = { 0 }; ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     DWORD wr = 0;
     if (!WriteFile(p->h, buf, len, &wr, &ov) && GetLastError() == ERROR_IO_PENDING) {
-        if (WaitForSingleObject(ov.hEvent, 100) != WAIT_OBJECT_0) CancelIo(p->h);
+        /* Windows writes the result into ov and buf: never leave before the request is really over */
+        if (WaitForSingleObject(ov.hEvent, 100) != WAIT_OBJECT_0) { CancelIo(p->h); GetOverlappedResult(p->h, &ov, &wr, TRUE); }
     }
     CloseHandle(ov.hEvent);
 }

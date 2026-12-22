@@ -87,8 +87,9 @@ UINT xtex_level_size(const TexInfo &ti, UINT level);
 const char *xfmt_name(int f);
 
 /* render targets */
-struct RTEntry { DWORD data; UINT w, h; IDirect3DTexture9 *tex; IDirect3DSurface9 *surf; int is_depth; int fmt; };
+struct RTEntry { DWORD data; UINT w, h; IDirect3DTexture9 *tex; IDirect3DSurface9 *surf; int is_depth; int fmt; uint64_t locked_hash; int locked; };
 RTEntry *rt_find(DWORD data);
+void rt_sync_writes(RTEntry *e, XPixC *p);   /* the title may have written into a render target it locked */
 
 /* vertex shaders (d3d_vsh.cpp) */
 struct VElem { int stream, offset, reg, xtype; };

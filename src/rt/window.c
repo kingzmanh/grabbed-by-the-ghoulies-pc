@@ -14,6 +14,7 @@ enum {
     ID_FILTER_NEAREST = 1200, ID_FILTER_BILINEAR, ID_FILTER_BICUBIC,
     ID_FXAA = 1300, ID_SHARP_OFF = 1310, ID_SHARP_LOW, ID_SHARP_MED, ID_SHARP_HIGH,
     ID_ANISO_OFF = 1400, ID_ANISO_4, ID_ANISO_8, ID_ANISO_16,
+    ID_FPS_30 = 1450, ID_FPS_60,
     ID_WIN_1X = 1500, ID_WIN_2X, ID_WIN_3X, ID_FULLSCREEN, ID_SHOWFPS, ID_SCREENSHOT,
     ID_VOL_BASE = 1600,                   /* +0,25,50,75,100 */
     ID_REVERB = 1650,
@@ -35,6 +36,7 @@ static void cfg_load(void) {
     g_cfg.reverb = ini_int(L"audio", L"reverb", 1) != 0;
     g_cfg.sfx_boost = ini_int(L"audio", L"sfx_boost_db", 6); if (g_cfg.sfx_boost < 0 || g_cfg.sfx_boost > 12) g_cfg.sfx_boost = 6;
     g_cfg.show_fps = ini_int(L"video", L"show_fps", 0) ? 1 : 0;
+    g_cfg.fps60 = ini_int(L"video", L"frame_rate", 30) >= 60 ? 1 : 0;
     g_cfg.widescreen = ini_int(L"video", L"widescreen", 1) ? 1 : 0;
     g_cfg.stretch43 = ini_int(L"video", L"stretch_menus", 1) ? 1 : 0;
 }
@@ -45,6 +47,7 @@ static void ini_set(const wchar_t *sec, const wchar_t *key, int v) {
 static void cfg_save(void) {
     ini_set(L"video", L"render_scale", g_cfg.scale); ini_set(L"video", L"aspect", g_cfg.aspect); ini_set(L"video", L"filter", g_cfg.filter);
     ini_set(L"video", L"fxaa", g_cfg.fxaa); ini_set(L"video", L"sharpen", g_cfg.sharpen); ini_set(L"video", L"anisotropy", g_cfg.aniso);
+    ini_set(L"video", L"frame_rate", g_cfg.fps60 ? 60 : 30);
     ini_set(L"video", L"show_fps", g_cfg.show_fps); ini_set(L"video", L"widescreen", g_cfg.widescreen); ini_set(L"video", L"stretch_menus", g_cfg.stretch43); ini_set(L"audio", L"volume", g_cfg.volume); ini_set(L"audio", L"reverb", g_cfg.reverb); ini_set(L"audio", L"sfx_boost_db", g_cfg.sfx_boost);
 }
 
@@ -59,13 +62,14 @@ static void update_checks(void) {
     CheckMenuRadioItem(g_menu, ID_SHARP_OFF, ID_SHARP_HIGH, ID_SHARP_OFF + g_cfg.sharpen, MF_BYCOMMAND);
     int a = g_cfg.aniso == 16 ? 3 : g_cfg.aniso == 8 ? 2 : g_cfg.aniso == 4 ? 1 : 0;
     CheckMenuRadioItem(g_menu, ID_ANISO_OFF, ID_ANISO_16, ID_ANISO_OFF + a, MF_BYCOMMAND);
+    CheckMenuRadioItem(g_menu, ID_FPS_30, ID_FPS_60, ID_FPS_30 + g_cfg.fps60, MF_BYCOMMAND);
     CheckMenuItem(g_menu, ID_FULLSCREEN, MF_BYCOMMAND | (g_fullscreen ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_menu, ID_SHOWFPS, MF_BYCOMMAND | (g_cfg.show_fps ? MF_CHECKED : MF_UNCHECKED));
 }
 
 static HMENU build_menu(void) {
     HMENU bar = CreateMenu(), video = CreatePopupMenu(), res = CreatePopupMenu(), asp = CreatePopupMenu(), filt = CreatePopupMenu(),
-          sharp = CreatePopupMenu(), aniso = CreatePopupMenu(), view = CreatePopupMenu(), win = CreatePopupMenu(), help = CreatePopupMenu();
+          sharp = CreatePopupMenu(), aniso = CreatePopupMenu(), rate = CreatePopupMenu(), view = CreatePopupMenu(), win = CreatePopupMenu(), help = CreatePopupMenu();
     for (int i = 0; i < 6; i++) {
         wchar_t t[96]; int s = g_scales[i];
         swprintf(t, 96, L"%dx  (%dx%d)%s", s, 640 * s, 480 * s, s == 1 ? L"  Native" : s == 2 ? L"  720p-class" : s == 3 ? L"  1080p-class" : s == 4 ? L"  1440p-class" : s == 6 ? L"  4K-class" : L"");
@@ -88,7 +92,10 @@ static HMENU build_menu(void) {
     AppendMenuW(aniso, MF_STRING, ID_ANISO_4, L"4x");
     AppendMenuW(aniso, MF_STRING, ID_ANISO_8, L"8x");
     AppendMenuW(aniso, MF_STRING, ID_ANISO_16, L"16x");
+    AppendMenuW(rate, MF_STRING, ID_FPS_30, L"30 fps  (original)");
+    AppendMenuW(rate, MF_STRING, ID_FPS_60, L"60 fps");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)res, L"&Internal Resolution");
+    AppendMenuW(video, MF_POPUP, (UINT_PTR)rate, L"Frame &Rate");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)asp, L"&Aspect Ratio");
     AppendMenuW(video, MF_POPUP, (UINT_PTR)filt, L"Upscale &Filter");
     AppendMenuW(video, MF_STRING, ID_FXAA, L"Anti-aliasing (&FXAA)");
@@ -137,6 +144,14 @@ static void toggle_fullscreen(HWND h) {
     update_checks();
 }
 
+/* the window goes along when the game starts the demos program and back (launch.c) */
+int window_state_get(WindowState *s) {
+    s->fullscreen = g_fullscreen;
+    if (g_fullscreen) s->place = g_wp;
+    else { s->place.length = sizeof(s->place); if (!g_hwnd || !GetWindowPlacement(g_hwnd, &s->place)) return 0; }
+    return 1;
+}
+
 static void on_command(HWND h, int id) {
     if (id > ID_SCALE_BASE && id <= ID_SCALE_BASE + 6) g_cfg.scale = id - ID_SCALE_BASE;
     else if (id >= ID_ASPECT_43 && id <= ID_ASPECT_INTEGER) g_cfg.aspect = id - ID_ASPECT_43;
@@ -144,6 +159,7 @@ static void on_command(HWND h, int id) {
     else if (id == ID_FXAA) g_cfg.fxaa = !g_cfg.fxaa;
     else if (id >= ID_SHARP_OFF && id <= ID_SHARP_HIGH) g_cfg.sharpen = id - ID_SHARP_OFF;
     else if (id >= ID_ANISO_OFF && id <= ID_ANISO_16) { static const int a[] = { 1, 4, 8, 16 }; g_cfg.aniso = a[id - ID_ANISO_OFF]; }
+    else if (id == ID_FPS_30 || id == ID_FPS_60) g_cfg.fps60 = id - ID_FPS_30;
     else if (id >= ID_WIN_1X && id <= ID_WIN_3X) { int k = id - ID_WIN_1X + 1;
         if (!g_cfg.widescreen) set_client_size(h, 640 * k, 480 * k); else if (k == 1) set_client_size(h, 854, 480); else set_client_size(h, 640 * k, 360 * k); }
     else if (id == ID_STRETCH43) g_cfg.stretch43 = !g_cfg.stretch43;
@@ -205,7 +221,9 @@ void window_init(void) {
                              r.right - r.left, r.bottom - r.top, NULL, g_menu, wc.hInstance, NULL);
     update_checks();
     if (ini_int(L"debug", L"hidden", 0)) { g_cfg.volume = 0; return; }   /* unattended test runs: no window, no sound */
-    ShowWindow(g_hwnd, SW_SHOW);
+    const WindowState *ws = launch_resume_window();
+    if (ws) { SetWindowPlacement(g_hwnd, &ws->place); if (ws->fullscreen) toggle_fullscreen(g_hwnd); SetForegroundWindow(g_hwnd); }
+    else ShowWindow(g_hwnd, SW_SHOW);
     UpdateWindow(g_hwnd);
 }
 

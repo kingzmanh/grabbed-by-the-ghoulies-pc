@@ -17,7 +17,7 @@ static struct { ULONG Flags; UCHAR GpuRevision, McpRevision, r0, r1; } g_XboxHar
 static USHORT   g_XboxKrnlVersion[4] = { 1, 0, 5838, 1 };
 static uint8_t  g_XboxHDKey[16], g_XboxSignatureKey[16] = { 0x57,0x71,0x2A,0x7E,0x3B,0x61,0x4D,0x18,0x10,0x2C,0x45,0x13,0x46,0x71,0x63,0x2E };
 static uint8_t  g_XboxAlternateSignatureKeys[16 * 16], g_XePublicKeyData[284];
-static char     g_imgname[] = "\\Device\\CdRom0\\default.xbe";
+static char     g_imgname[] = "\\Device\\CdRom0\\" TITLE_XBE_A;
 static XANSI_STRING g_XeImageFileName = { sizeof(g_imgname) - 1, sizeof(g_imgname), g_imgname };
 
 /* ======================= helpers ======================= */
@@ -68,7 +68,11 @@ __declspec(dllexport) ULONG __cdecl DbgPrint(const char *fmt, ...) {
 K(ULONG) HalGetInterruptVector(ULONG bus, UCHAR *irql) { if (irql) *irql = (UCHAR)(26 - bus); return bus; }   /* vector = bus IRQ */
 K(void) HalReadWritePCISpace(ULONG bus, ULONG slot, ULONG reg, void *buf, ULONG len, BOOLEAN write) { if (!write) memset(buf, 0, len); }
 K(void) HalRegisterShutdownNotification(void *reg, BOOLEAN on) {}
-K(void) HalReturnToFirmware(ULONG how) { LOG("HalReturnToFirmware(%lu) - title exit", how); TerminateProcess(GetCurrentProcess(), 0); }
+K(void) HalReturnToFirmware(ULONG how) {
+    LOG("HalReturnToFirmware(%lu) - title exit", how);
+    if (g_LaunchDataPage) launch_other_title(g_LaunchDataPage);
+    TerminateProcess(GetCurrentProcess(), 0);
+}
 K(void) HalInitiateShutdown(void) { LOG("HalInitiateShutdown"); TerminateProcess(GetCurrentProcess(), 0); }
 
 /* ======================= Ex (pool, settings) ======================= */
@@ -450,6 +454,34 @@ K(XNTSTATUS) RtlUnicodeStringToAnsiString(XANSI_STRING *d, XUNICODE_STRING *s, B
     d->Buffer[n] = 0; d->Length = (USHORT)n;
     return XSTATUS_SUCCESS;
 }
+K(XNTSTATUS) RtlAnsiStringToUnicodeString(XUNICODE_STRING *d, XANSI_STRING *s, BOOLEAN alloc) {
+    int n = s->Length;
+    if (alloc) { d->Buffer = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (n + 1) * 2); d->MaximumLength = (USHORT)((n + 1) * 2); }
+    if ((n + 1) * 2 > d->MaximumLength) n = d->MaximumLength / 2 - 1;
+    for (int i = 0; i < n; i++) d->Buffer[i] = (unsigned char)s->Buffer[i];
+    d->Buffer[n] = 0; d->Length = (USHORT)(n * 2);
+    return XSTATUS_SUCCESS;
+}
+K(LONG) RtlCompareString(XANSI_STRING *a, XANSI_STRING *b, BOOLEAN ci) {
+    int n = a->Length < b->Length ? a->Length : b->Length;
+    for (int i = 0; i < n; i++) {
+        int x = (unsigned char)a->Buffer[i], y = (unsigned char)b->Buffer[i];
+        if (ci) { x = toupper(x); y = toupper(y); }
+        if (x != y) return x - y;
+    }
+    return (LONG)a->Length - (LONG)b->Length;
+}
+K(BOOLEAN) HalIsResetOrShutdownPending(void) { return FALSE; }
+K(void *) MmAllocateSystemMemory(ULONG size, ULONG prot) { return VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); }
+K(ULONG) MmFreeSystemMemory(void *p, ULONG size) { VirtualFree(p, 0, MEM_RELEASE); return (size + 0xFFF) >> 12; }
+K(LONG) KeQueryBasePriorityThread(void *kthread) { return ((XThreadCtx *)((uint8_t *)kthread - offsetof(XThreadCtx, kthread)))->priority; }
+K(BOOLEAN) KeSetDisableBoostThread(void *kthread, BOOLEAN disable) { return FALSE; }
+/* memory-unit driver internals of XAPI (the PC input layer replaces the device code) */
+K(XNTSTATUS) IoCreateDevice(void *drv, ULONG ext, XANSI_STRING *name, ULONG type, BOOLEAN excl, void **out) { if (out) *out = NULL; return XSTATUS_NO_MEMORY; }
+K(XNTSTATUS) IoInvalidDeviceRequest(void *dev, void *irp) { return XSTATUS_INVALID_DEVICE_REQUEST; }
+K(void) IoStartPacket(void *dev, void *irp, ULONG *key) {}
+K(void) IoStartNextPacket(void *dev) {}
+K(void) IoMarkIrpMustComplete(void *irp) {}
 typedef ULONG (NTAPI *RtlNtStatusToDosError_t)(LONG);
 typedef void (NTAPI *RtlRaiseException_t)(EXCEPTION_RECORD *);
 static RtlNtStatusToDosError_t p_RtlNtStatusToDosError; static RtlRaiseException_t p_RtlRaiseException;
@@ -521,6 +553,9 @@ static const KExport g_kimpl[] = {
     E(ObReferenceObjectByHandle), E(ObfDereferenceObject), E(PsCreateSystemThreadEx), E(PsTerminateSystemThread),
     E(RtlCompareMemoryUlong), E(RtlEnterCriticalSection), E(RtlEqualString), E(RtlInitAnsiString), E(RtlInitializeCriticalSection),
     E(RtlLeaveCriticalSection), E(RtlUnicodeStringToAnsiString),
+    E(RtlAnsiStringToUnicodeString), E(RtlCompareString), E(HalIsResetOrShutdownPending), E(MmAllocateSystemMemory), E(MmFreeSystemMemory),
+    E(KeQueryBasePriorityThread), E(KeSetDisableBoostThread), E(IoCreateDevice), E(IoInvalidDeviceRequest), E(IoStartPacket),
+    E(IoStartNextPacket), E(IoMarkIrpMustComplete),
     { "RtlNtStatusToDosError", (void *)XRtlNtStatusToDosError }, { "RtlRaiseException", (void *)XRtlRaiseException }, { "RtlUnwind", (void *)XRtlUnwind },
     E(XeLoadSection), E(XeUnloadSection), E(XcSHAInit), E(XcSHAUpdate), E(XcSHAFinal), E(XcHMAC), E(XcVerifyPKCS1Signature),
     /* data */
@@ -557,6 +592,8 @@ void kernel_init(void) {
         *(uint16_t *)(nt + 4) = 0x14C; *(uint16_t *)(nt + 6) = 1; *(uint16_t *)(nt + 0x14) = 0xE0;
         uint8_t *sh = nt + 0x18 + 0xE0; memcpy(sh, ".text", 5);
     }
+    const void *launch = launch_resume_page();
+    if (launch) { g_LaunchDataPage = mm_alloc_contiguous(LAUNCH_PAGE_SIZE, 0x1000); memcpy(g_LaunchDataPage, launch, LAUNCH_PAGE_SIZE); }
     CloseHandle(CreateThread(NULL, 0, tick_thread, NULL, 0, NULL));
     HANDLE h; thread_create(&h, NULL, 0x10000, 0, (void *)dpc_thread_main, NULL, FALSE, NULL);
     SetThreadPriority(h, THREAD_PRIORITY_ABOVE_NORMAL);

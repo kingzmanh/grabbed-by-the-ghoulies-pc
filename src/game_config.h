@@ -10,6 +10,9 @@
 #define GAME_RELEASE     L"USA"                              /* the supported release, shown by the installer */
 #define GAME_DLL_A       "ghoulies.dll"                      /* the runtime DLL (CMake target name + .dll) */
 #define GAME_DLL         L"ghoulies.dll"
+#define DEMOS_DLL_A      "ghoulies_demos.dll"                /* the same runtime built for the disc's demos program, see demos_config.h */
+#define DEMOS_DLL        L"ghoulies_demos.dll"
+#define DEMOS_SWITCH     L"-demos"                           /* command line: run the demos program instead of the game */
 #define GAME_WNDCLASS    L"GrabbedByTheGhoulies"
 #define GAME_REG_KEY     L"GrabbedByTheGhouliesPC"            /* HKCU ...\Uninstall\<key> */
 #define GAME_LIGHTBAR_R  0x30                                 /* PlayStation pad lightbar colour */
@@ -24,6 +27,13 @@
 /* ---- address range: the stub's image reserves the title's sections (0x11000 .. XBE_RANGE_END) ---- */
 #define XBE_RESERVE_SIZE 0x564000                             /* stub .xbe section size */
 #define XBE_RANGE_END    0x577000                             /* highest allowed section end */
+
+#ifdef DEMOS_RUNTIME
+#include "demos_config.h"
+#else
+#define TITLE_XBE_A      "default.xbe"
+#define TITLE_XBE        L"default.xbe"
+#define TITLE_LOG        L"ghoulies.log"
 #define XBE_CODE_END     0x202000                             /* end of code (crash-log return addresses) */
 #define XBE_GAME_CODE_END 0x171000                            /* end of the title's own code (before XDK libraries) */
 
@@ -48,6 +58,24 @@
 #define ADDR_DS_3D_CALCULATE     0x001C7DDF   /* CDirectSound3DCalculator_Calculate3D */
 #define ADDR_XACT_APU_CLOCK_READ 0x001BD517   /* XACT's read of the APU sample counter (MMIO), patched to a PC clock */
 
+/* ---- 60 fps: the title's frame timing and the places that count frames instead of time ---- */
+#define ADDR_FRAME_COUNT         0x004DEA58   /* frames drawn */
+#define ADDR_GAME_TIME           0x004DEA60   /* float: seconds of game time */
+/* float operands inside instructions, pointed at the port's own values at 60 fps (frame_rate.c) */
+#define ADDR_FPS_WATER_STEP      0x0005D804   /* 0.01: water / reflection wobble per frame */
+#define ADDR_FPS_SMASH_CLAMP     0x00044AF7   /* 1/60: throw of a smashed object's pieces */
+#define ADDR_FPS_SMASH_REST      0x00044A4D   /* 0.0003: motion per frame under which the pieces are at rest */
+#define ADDR_FPS_CLOTH_CLAMP     0x0011E95B   /* 1/60: longest cloth step */
+#define ADDR_FPS_SCROLL_STEP     0x0011E9A0   /* 0.002: texture scroll per frame */
+#define ADDR_FPS_SPIN_DECAY      0x0006D303   /* 0.992: spin decay per frame */
+#define ADDR_FPS_LAMP_CHANCE     0x0005759F   /* 0.01: chance per frame */
+/* code */
+#define ADDR_FPS_FLICKER_A       0x000FDB37   /* light flicker: test [frame counter], eax (6 bytes) */
+#define ADDR_FPS_FLICKER_B       0x000FDE09
+#define ADDR_FPS_VERLET_DAMP     0x0010250D   /* cloth and pieces integrator: subss xmm0, [esi+1Ch] (5 bytes) */
+#define ADDR_FPS_CLOTH_TIES_CALL 0x00115D24   /* call to the cloth ties, a fixed pull per frame */
+#define ADDR_FPS_CLOTH_TIES      0x001137E0
+
 /* ---- debug-only hooks into this game's own code ([debug] verbose / log_emitters). 0 = off ---- */
 #define ADDR_DBG_XACT_PLAY_CALL  0x001BC868   /* the game's call to XACT Play */
 #define ADDR_DBG_XACT_PLAY       0x001C3608
@@ -55,5 +83,6 @@
 #define ADDR_DBG_XACT_STOP       0x001C3712
 #define ADDR_DBG_EMITTER         0x0012A260   /* the game's "start sound on emitter" */
 #define ADDR_DBG_SOUND_SLOTS     0x004E0CE8   /* the game's 48 sound slots (0x24 bytes each) */
+#endif /* DEMOS_RUNTIME */
 
 #endif

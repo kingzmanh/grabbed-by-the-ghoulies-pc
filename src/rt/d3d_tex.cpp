@@ -188,6 +188,36 @@ static uint64_t hash_mem(const uint8_t *p, UINT n) {
     return h;
 }
 
+/* Memory is shared on the Xbox: a title can lock a texture it has rendered to, and what it writes there (text, for
+ * example) shows up in the picture. The lock copies the rendered picture to title memory and notes its hash; when the
+ * target is used again and its memory has changed since, the memory goes back to the GPU copy. */
+static uint64_t hash_all(const uint8_t *p, UINT n) {
+    uint64_t h = 1469598103934665603ull; const uint32_t *d = (const uint32_t *)p;
+    for (UINT i = 0; i < n / 4; i++) { h ^= d[i]; h *= 1099511628211ull; }
+    return h;
+}
+uint64_t xtex_mem_hash(XPixC *p) {
+    TexInfo ti; if (!xtex_info(p->Format, p->Size, &ti)) return 0;
+    return hash_all((const uint8_t *)XBOX_PTR(mm_phys_to_virt(p->Data)), xtex_level_offset(ti, 1, 0));
+}
+static void upload(IDirect3DBaseTexture9 *bt, const FmtDesc *fd, const TexInfo &ti, const uint8_t *src);
+void rt_sync_writes(RTEntry *e, XPixC *p) {
+    e->locked = 0;
+    TexInfo ti;
+    if (!e->surf || e->is_depth || !xtex_info(p->Format, p->Size, &ti) || ti.compressed || ti.cube || ti.d > 1 || ti.w != e->w || ti.h != e->h) return;
+    if (xtex_mem_hash(p) == e->locked_hash) return;
+    ti.levels = 1;
+    IDirect3DTexture9 *sys = nullptr; IDirect3DSurface9 *ss = nullptr, *vid = nullptr;
+    if (SUCCEEDED(g_dev->CreateTexture(ti.w, ti.h, 1, 0, ti.d3dfmt, D3DPOOL_SYSTEMMEM, &sys, NULL)) && SUCCEEDED(sys->GetSurfaceLevel(0, &ss)) &&
+        SUCCEEDED(g_dev->CreateRenderTarget(ti.w, ti.h, ti.d3dfmt, D3DMULTISAMPLE_NONE, 0, FALSE, &vid, NULL))) {
+        upload(sys, fmt_desc(ti.fmt), ti, (const uint8_t *)XBOX_PTR(mm_phys_to_virt(p->Data)));
+        HRESULT hr = g_dev->UpdateSurface(ss, NULL, vid, NULL);
+        if (SUCCEEDED(hr)) hr = g_dev->StretchRect(vid, NULL, e->surf, NULL, D3DTEXF_LINEAR);
+        static int n; if (n++ < 10 || FAILED(hr)) LOG("title wrote into render target %08lX %ux%u: updated (%08lX)", p->Data, ti.w, ti.h, hr);
+    } else LOG("render target %08lX: cannot take over the title's writes", p->Data);
+    if (vid) vid->Release(); if (ss) ss->Release(); if (sys) sys->Release();
+}
+
 void xtex_frame(void) { g_frame++; }
 void xtex_mark_dirty(DWORD data) {
     for (auto &kv : g_tex) if ((uint32_t)(kv.first >> 32) == data) kv.second.dirty = 1;
@@ -224,7 +254,7 @@ static void upload(IDirect3DBaseTexture9 *bt, const FmtDesc *fd, const TexInfo &
 IDirect3DBaseTexture9 *xtex_get(XPixC *t) {
     if (!t) return nullptr;
     RTEntry *rt = rt_find(t->Data);
-    if (rt && rt->tex) return rt->tex;
+    if (rt && rt->tex) { if (rt->locked) rt_sync_writes(rt, t); return rt->tex; }
     TexInfo ti;
     if (!xtex_info(t->Format, t->Size, &ti)) {
         static int warned; if (warned++ < 20) LOG("tex: unknown format %02X (Format=%08lX)", XFMT_FORMAT(t->Format), t->Format);

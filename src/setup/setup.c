@@ -30,11 +30,13 @@
 #define APP_NAME   GAME_NAME
 #define EXE_NAME   GAME_NAME L".exe"
 #define DLL_NAME   GAME_DLL
+#define DEMOS_NAME DEMOS_DLL
 #define INI_NAME   GAME_NAME L".ini"
 #define UNINST_EXE L"Uninstall.exe"
 #define UNINST_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" GAME_REG_KEY
 #define RES_EXE 101
 #define RES_DLL 102
+#define RES_DEMOS 103
 
 /* the supported release (XBE_TITLE_ID / XBE_SIZE / XBE_TIMESTAMP in game_config.h): the only XBE build the runtime's address tables match */
 
@@ -498,6 +500,8 @@ static DWORD WINAPI install_thread(void *arg) {
     if (!write_resource(RES_EXE, p)) { src_close(&s); fail(L"Can't write \"%s\". If the game is running, close it and try again.", p); goto out; }
     path_join(p, j->dir, DLL_NAME);
     if (!write_resource(RES_DLL, p)) { src_close(&s); fail(L"Can't write \"%s\". If the game is running, close it and try again.", p); goto out; }
+    path_join(p, j->dir, DEMOS_NAME);
+    if (!write_resource(RES_DEMOS, p)) { src_close(&s); fail(L"Can't write \"%s\". If the game is running, close it and try again.", p); goto out; }
 
     if (use_src) {
         Copy c; memset(&c, 0, sizeof c);
@@ -536,7 +540,7 @@ static DWORD WINAPI install_thread(void *arg) {
     if (RegCreateKeyExW(HKEY_CURRENT_USER, UNINST_KEY, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL) == ERROR_SUCCESS) {
         wchar_t u[MAX_PATH * 2 + 32]; path_join(p, j->dir, UNINST_EXE); swprintf(u, MAX_PATH * 2 + 32, L"\"%s\" /uninstall", p);
         reg_set_sz(k, L"DisplayName", APP_NAME L" (PC)"); reg_set_sz(k, L"DisplayIcon", icon); reg_set_sz(k, L"UninstallString", u);
-        reg_set_sz(k, L"InstallLocation", j->dir); reg_set_sz(k, L"Publisher", GAME_NAME L" PC port"); reg_set_sz(k, L"DisplayVersion", L"1.0.1");
+        reg_set_sz(k, L"InstallLocation", j->dir); reg_set_sz(k, L"Publisher", GAME_NAME L" PC port"); reg_set_sz(k, L"DisplayVersion", L"1.1");
         reg_set_dw(k, L"NoModify", 1); reg_set_dw(k, L"NoRepair", 1); reg_set_dw(k, L"EstimatedSize", (DWORD)(dir_size(j->dir) >> 10));
         RegCloseKey(k);
     }
@@ -578,7 +582,7 @@ static int uninstall_run(const wchar_t *dir, int ask, int delsaves) {
     wchar_t un[MAX_PATH * 2]; path_join(un, dir, UNINST_EXE);
     for (int i = 0; i < 50 && file_exists(un) && !DeleteFileW(un); i++) Sleep(100);
     for (int i = 0; i < 50; i++) { if (!file_exists(exe) || DeleteFileW(exe)) break; if (i == 49 && ask) { MessageBoxW(NULL, L"The game seems to be running. Close it and run the uninstaller again.", APP_NAME, MB_ICONWARNING); return 2; } Sleep(100); }
-    del_in(dir, DLL_NAME); del_in(dir, ICON_FILE); del_in(dir, L"ghoulies.log"); del_in(dir, L"audio_dump.wav");
+    del_in(dir, DLL_NAME); del_in(dir, ICON_FILE); del_in(dir, L"ghoulies.log"); del_in(dir, DEMOS_NAME); del_in(dir, L"ghoulies_demos.log"); del_in(dir, L"audio_dump.wav");
     wchar_t p[MAX_PATH * 2];
     path_join(p, dir, L"disc"); delete_tree(p);
     path_join(p, dir, L"shots"); delete_tree(p);

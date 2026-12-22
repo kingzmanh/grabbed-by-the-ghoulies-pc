@@ -5,7 +5,11 @@
  * are switched to it, so Windows SEH dispatch works) and a small per-thread KPCR/KTHREAD block.
  * The few fs:[0x20/0x24/0x28] instructions in XAPI are patched to call thunks returning those values. */
 #include "common.h"
+#ifdef DEMOS_RUNTIME
+#include "gen_tables_demos.h"
+#else
 #include "gen_tables.h"
+#endif
 
 static DWORD g_tls = TLS_OUT_OF_INDEXES;
 static CRITICAL_SECTION g_thr_cs;
@@ -78,7 +82,27 @@ static void __declspec(noinline) call_on_stack(void *fn, void *a1, void *a2, uin
     }
 }
 
-typedef struct { void *old_base, *old_limit, *old_list; } TibSave;
+/* the first function on a title stack: errors nobody handles end up here, get logged and go to Windows as usual */
+static LONG unhandled(EXCEPTION_POINTERS *ep) {
+    LOG("UNHANDLED exception %08lX at %p, thread %lu", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress, GetCurrentThreadId());
+    UnhandledExceptionFilter(ep);
+    TerminateProcess(GetCurrentProcess(), ep->ExceptionRecord->ExceptionCode);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static void __cdecl title_first(void *fn, void **args) {
+    __try { __asm {
+        mov eax, args
+        push esi
+        mov esi, esp
+        push dword ptr [eax + 4]
+        push dword ptr [eax]
+        call fn
+        mov esp, esi
+        pop esi
+    } } __except (unhandled(GetExceptionInformation())) {}
+}
+
+typedef struct { void *old_base, *old_limit; EXCEPTION_REGISTRATION_RECORD *old_list; } TibSave;
 
 static void run_on_game_stack(XThreadCtx *c, void *fn, void *a1, void *a2) {
     uint32_t size = c->stack_size < 0x10000 ? 0x10000 : c->stack_size;
@@ -92,9 +116,14 @@ static void run_on_game_stack(XThreadCtx *c, void *fn, void *a1, void *a2) {
     NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
     TibSave s = { tib->StackBase, tib->StackLimit, tib->ExceptionList };
     tib->StackBase = top; tib->StackLimit = c->stack_mem;
-    tib->ExceptionList = (EXCEPTION_REGISTRATION_RECORD *)(intptr_t)-1;
-    uint8_t *sp = (uint8_t *)(((uintptr_t)tls_data - 0x20) & ~0xFu);
-    call_on_stack(fn, a1, a2, sp);
+    uint8_t *sp = (uint8_t *)(((uintptr_t)tls_data - 0x30) & ~0xFu);
+    /* Windows wants every exception chain to end with ntdll's own last record (SEHOP): put a copy of it on this stack */
+    EXCEPTION_REGISTRATION_RECORD *last = s.old_list, *end = (EXCEPTION_REGISTRATION_RECORD *)(sp + 0x10);
+    while (last->Next != (EXCEPTION_REGISTRATION_RECORD *)(intptr_t)-1) last = last->Next;
+    *end = *last;
+    tib->ExceptionList = end;
+    void *args[2] = { a1, a2 };
+    call_on_stack(title_first, fn, args, sp);
     tib->StackBase = s.old_base; tib->StackLimit = s.old_limit; tib->ExceptionList = s.old_list;
 }
 
@@ -169,6 +198,17 @@ static __declspec(naked) void fs28_thunk(void) {
             popfd
             ret }
 }
+static __declspec(naked) void fs58_thunk(void) {   /* Prcb->DpcRoutineActive (DSound / XAPI "in a DPC?" checks): always 0 */
+    __asm { pushfd
+            push ecx
+            push edx
+            push 0x58
+            call fs_value
+            pop edx
+            pop ecx
+            popfd
+            ret }
+}
 static __declspec(naked) void fs24_thunk(void) {
     __asm { pushfd
             push ecx
@@ -184,13 +224,14 @@ static __declspec(naked) void fs24_thunk(void) {
 
 void fs_thunks_install(void) {
     static const uint8_t p20[] = { 0x64, 0xA1, 0x20, 0, 0, 0 }, p28[] = { 0x64, 0xA1, 0x28, 0, 0, 0 },
-                         p24[] = { 0x64, 0x0F, 0xB6, 0x05, 0x24, 0, 0, 0 };
+                         p24[] = { 0x64, 0x0F, 0xB6, 0x05, 0x24, 0, 0, 0 }, p58[] = { 0x64, 0xA1, 0x58, 0, 0, 0 };
     for (size_t i = 0; i < sizeof(g_fs_sites) / sizeof(g_fs_sites[0]); i++) {
         uint32_t a = g_fs_sites[i].addr; uint8_t *p = (uint8_t *)XBOX_PTR(a);
         if (!a) continue;   /* empty table (not generated yet) */
-        const uint8_t *want = g_fs_sites[i].kind == 0x20 ? p20 : g_fs_sites[i].kind == 0x28 ? p28 : p24;
+        int k = g_fs_sites[i].kind;
+        const uint8_t *want = k == 0x20 ? p20 : k == 0x28 ? p28 : k == 0x58 ? p58 : p24;
         if (memcmp(p, want, g_fs_sites[i].len)) fatal("fs site %08X mismatch", a);
-        void *t = g_fs_sites[i].kind == 0x20 ? (void *)fs20_thunk : g_fs_sites[i].kind == 0x28 ? (void *)fs28_thunk : (void *)fs24_thunk;
+        void *t = k == 0x20 ? (void *)fs20_thunk : k == 0x28 ? (void *)fs28_thunk : k == 0x58 ? (void *)fs58_thunk : (void *)fs24_thunk;
         p[0] = 0xE8; *(int32_t *)(p + 1) = (int32_t)((uintptr_t)t - (a + 5));
         for (uint32_t k = 5; k < g_fs_sites[i].len; k++) p[k] = 0x90;
     }

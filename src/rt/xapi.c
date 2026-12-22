@@ -8,14 +8,16 @@ extern HWND g_hwnd;
 /* Xbox QueryPerformanceCounter is the CPU TSC at 733.33 MHz and titles may assume that rate,
  * so the PC counter is rescaled to it. */
 #define XBOX_TSC_HZ 733333333LL
-static BOOL WINAPI x_QueryPerformanceCounter(LARGE_INTEGER *c) {
-    static LARGE_INTEGER f, t0; LARGE_INTEGER t;
-    if (!f.QuadPart) { QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0); }
+/* the title's own rdtsc instructions read it too where it has any (hooks.c) */
+static LARGE_INTEGER g_tsc_f, g_tsc_t0;
+void xbox_tsc_init(void) { if (!g_tsc_f.QuadPart) { QueryPerformanceCounter(&g_tsc_t0); QueryPerformanceFrequency(&g_tsc_f); } }
+uint64_t xbox_tsc(void) {
+    LARGE_INTEGER t; xbox_tsc_init();
     QueryPerformanceCounter(&t);
-    LONGLONG d = t.QuadPart - t0.QuadPart;
-    c->QuadPart = (d / f.QuadPart) * XBOX_TSC_HZ + (d % f.QuadPart) * XBOX_TSC_HZ / f.QuadPart;
-    return TRUE;
+    LONGLONG d = t.QuadPart - g_tsc_t0.QuadPart;
+    return (uint64_t)((d / g_tsc_f.QuadPart) * XBOX_TSC_HZ + (d % g_tsc_f.QuadPart) * XBOX_TSC_HZ / g_tsc_f.QuadPart);
 }
+static BOOL WINAPI x_QueryPerformanceCounter(LARGE_INTEGER *c) { c->QuadPart = (LONGLONG)xbox_tsc(); return TRUE; }
 static BOOL WINAPI x_QueryPerformanceFrequency(LARGE_INTEGER *f) { f->QuadPart = XBOX_TSC_HZ; return TRUE; }
 
 static BOOL WINAPI x_XMountUtilityDrive(BOOL format_clean) {
@@ -29,6 +31,8 @@ static BOOL WINAPI x_XFormatUtilityDrive(void) { return TRUE; }
  * returns to the dashboard before it starts. The PC runs from extracted files and has no Xbox drive. Clean dumps need
  * this: many dumps have the check patched out in default.xbe itself (byte at 0x15106F: 7D -> EB). */
 static LONG WINAPI x_XapiVerifyMediaInDrive(void) { return 0; }
+
+static VOID WINAPI x_OutputDebugStringA(const char *s) { LOG("title: %s", s); }
 
 /* ---------- input ---------- */
 #define GAMEPAD_TYPE ((uint32_t)ADDR_XAPI_GAMEPAD_TYPE)   /* XAPILIB__g_DeviceType_Gamepad */
@@ -64,7 +68,8 @@ static DWORD WINAPI x_XInputGetState(HANDLE h, XB_INPUT_STATE *st) {
     if (port > 3) return ERROR_DEVICE_NOT_CONNECTED;
     XB_GAMEPAD g; memset(&g, 0, sizeof(g));
     PadState ps;
-    if (pad_get((int)port, &ps)) {
+    static int hidden = -1; if (hidden < 0) hidden = ini_int(L"debug", L"hidden", 0) && !ini_int(L"debug", L"pad", 0);   /* a hidden test copy leaves the real pad to whatever is being played */
+    if (!hidden && pad_get((int)port, &ps)) {
         g.wButtons = ps.buttons; memcpy(g.bAnalogButtons, ps.analog, 8);
         g.sThumbLX = ps.lx; g.sThumbLY = ps.ly; g.sThumbRX = ps.rx; g.sThumbRY = ps.ry;
     }
@@ -112,16 +117,46 @@ static DWORD WINAPI x_XInputGetState(HANDLE h, XB_INPUT_STATE *st) {
     if (autop && port == 0) {
         static DWORD t0; if (!t0) t0 = GetTickCount();
         DWORD ms = GetTickCount() - t0, t = ms / 100;
+        /* [debug] idle_from / bot_from = seconds after which the taps stop / the wandering bot starts (0 = off) */
+        static DWORD idle_from, bot_from = ~0u;
+        if (bot_from == ~0u) { idle_from = ini_int(L"debug", L"idle_from", 0) * 1000u; bot_from = ini_int(L"debug", L"bot_from", 0) * 1000u; }
+        if (idle_from && ms >= idle_from && !(bot_from && ms >= bot_from)) goto autop_done;
+        if (bot_from && ms >= bot_from) goto autop_bot;
         if (autop == 3 && ms >= 100000) {   /* test: rapid pause/unpause (START taps 0.4 s apart, 4 taps every 6 s) */
             DWORD c = ms % 6000; if (c < 1600 && (c % 400) < 100) g.wButtons |= 0x10;
         } else if (autop == 1 || autop == 3 || ms < 150000) { if (t % 40 == 0) g.wButtons |= 0x10; if (t % 40 == 20) g.bAnalogButtons[0] = 255; }
-        else {   /* test bot: wander in circles, attack, pick up / throw, never pause */
+        else autop_bot: {   /* test bot: wander in circles, attack, pick up / throw, never pause */
             double a = ms / 1700.0;
             g.sThumbLX = (SHORT)(cos(a) * 30000); g.sThumbLY = (SHORT)(sin(a * 0.7) * 30000);
             if (t % 6 < 2) g.bAnalogButtons[0] = 255;          /* A */
             if (t % 9 == 4) g.bAnalogButtons[2] = 255;         /* X */
             if (t % 23 == 11) g.bAnalogButtons[1] = 255;       /* B */
             if ((t / 50) % 4 == 3) g.sThumbRX = 20000;         /* camera */
+        }
+        autop_done:;
+    }
+    /* [debug] script (in the demos program: demos_script), for unattended tests: buttons with the second they are
+     * tapped at, "A4 D8 D9.5 B20". A B X Y, S = START, K = BACK, U D L R = d-pad */
+    if (port == 0) {
+        static struct { char b; DWORD ms; } sc[64]; static int nsc = -1; static DWORD t0;
+        static const char face[] = "ABXY", digital[] = "UDLRSK";
+        if (nsc < 0) {
+            wchar_t w[512], ini[MAX_PATH]; char c[512]; nsc = 0; t0 = GetTickCount();
+#ifdef DEMOS_RUNTIME
+            const wchar_t *k = L"demos_script";
+#else
+            const wchar_t *k = L"script";
+#endif
+            swprintf(ini, MAX_PATH, L"%s\\" GAME_INI, g_exe_dir);
+            GetPrivateProfileStringW(L"debug", k, L"", w, 512, ini); wcstombs(c, w, sizeof(c));
+            for (char *p = strtok(c, " "); p && nsc < 64; p = strtok(NULL, " ")) { sc[nsc].b = p[0]; sc[nsc++].ms = (DWORD)(atof(p + 1) * 1000); }
+        }
+        DWORD ms = GetTickCount() - t0;
+        for (int i = 0; i < nsc; i++) if (ms >= sc[i].ms && ms < sc[i].ms + 150) {
+            const char *f = strchr(face, sc[i].b), *d = strchr(digital, sc[i].b);
+            { static int last = -1; if (last != i) { last = i; LOG("script: %c at %lu ms", sc[i].b, (unsigned long)ms); } }
+            if (f) g.bAnalogButtons[f - face] = 255;
+            if (d) g.wButtons |= 1 << (d - digital);
         }
     }
     if (memcmp(&g, &st->Gamepad, sizeof(g))) g_packet[port]++;
@@ -144,6 +179,7 @@ static const HookImpl g_xapi[] = {
     { "XMountUtilityDrive", (void *)x_XMountUtilityDrive },
     { "XFormatUtilityDrive", (void *)x_XFormatUtilityDrive },
     { "XapiVerifyMediaInDrive", (void *)x_XapiVerifyMediaInDrive },
+    { "OutputDebugStringA", (void *)x_OutputDebugStringA },
     { "XInitDevices", (void *)x_XInitDevices },
     { "XGetDevices", (void *)x_XGetDevices },
     { "XGetDeviceChanges", (void *)x_XGetDeviceChanges },

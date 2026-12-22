@@ -14,7 +14,9 @@ static LONGLONG qpc_ms(void) { static LARGE_INTEGER f; LARGE_INTEGER c; if (!f.Q
 #define STDC __stdcall
 
 struct XWFX { WORD wFormatTag, nChannels; DWORD nSamplesPerSec, nAvgBytesPerSec; WORD nBlockAlign, wBitsPerSample, cbSize, wSamplesPerBlock; };
-struct XPacket { void *pvBuffer; DWORD dwMaxSize; DWORD *pdwCompletedSize; DWORD *pdwStatus; HANDLE hCompletionEvent; LONGLONG *prtTimestamp; void *pContext; };
+/* XMEDIAPACKET: the completion event and the context share one slot - with a stream callback it is the context handed to
+ * the callback, without one it is the event to signal */
+struct XPacket { void *pvBuffer; DWORD dwMaxSize; DWORD *pdwCompletedSize; DWORD *pdwStatus; union { HANDLE hCompletionEvent; void *pContext; }; LONGLONG *prtTimestamp; };
 typedef void (STDC *XMO_CB)(void *streamCtx, void *packetCtx, DWORD status);
 
 struct Voice {
@@ -29,7 +31,7 @@ struct Voice {
     int playing, looping;
     double pos;               /* in sample frames, relative to data */
     /* stream */
-    std::deque<XPacket> packets; DWORD pkt_pos; int paused; XMO_CB cb; void *cb_ctx; DWORD max_packets;
+    std::deque<XPacket> packets; DWORD pkt_pos; int paused; bool synch = false; XMO_CB cb; void *cb_ctx; DWORD max_packets;
     /* params */
     LONG volume, headroom, pitch;
     float gain_l, gain_r;
@@ -336,8 +338,8 @@ static void mix(float *out, int frames) {
                 if (fi >= nfr) {
                     if (p.pdwCompletedSize) *p.pdwCompletedSize = p.dwMaxSize;
                     if (p.pdwStatus) *p.pdwStatus = 0;
-                    if (p.hCompletionEvent) SetEvent(p.hCompletionEvent);
                     if (v->cb) g_completions.push_back({ v->cb, v->cb_ctx, p.pContext, 0 });
+                    else if (p.hCompletionEvent) SetEvent(p.hCompletionEvent);
                     v->packets.pop_front(); v->pos -= nfr; if (v->pos < 0) v->pos = 0;
                     if (v->packets.empty() && v->s_ending) { v->s_active = 0; v->s_ending = 0; }
                     i--; continue;
@@ -570,8 +572,8 @@ static void flush_stream(Voice *v) {
         if (p.pdwCompletedSize) { DWORD used = first ? frames_to_bytes(v, (DWORD)v->pos) : 0; *p.pdwCompletedSize = used > p.dwMaxSize ? p.dwMaxSize : used; }
         first = 0;
         if (p.pdwStatus) *p.pdwStatus = 0x80004004; /* XMEDIAPACKET_STATUS_FLUSHED (E_ABORT) */
-        if (p.hCompletionEvent) SetEvent(p.hCompletionEvent);
         if (v->cb) g_completions.push_back({ v->cb, v->cb_ctx, p.pContext, 0x80004004 });
+        else if (p.hCompletionEvent) SetEvent(p.hCompletionEvent);
     }
     v->pos = 0; v->s_active = 0; v->s_ending = 0;
     LeaveCriticalSection(&g_ds_cs);
@@ -638,7 +640,7 @@ static void STDC DirectSoundDoWork(void) {
 }
 /* The 3D calculator is pure math in the title's DSound library; use it as-is.
  * CHRTFSource_SetFullHRTF5Channel only installs the HRTF function-pointer table. */
-static void STDC DirectSoundUseFullHRTF(void) { ((void (__cdecl *)(void))XBOX_PTR(ADDR_DS_HRTF_INSTALL))(); }
+static void STDC DirectSoundUseFullHRTF(void) { if (ADDR_DS_HRTF_INSTALL) ((void (__cdecl *)(void))XBOX_PTR(ADDR_DS_HRTF_INSTALL))(); }
 static HRESULT STDC IDirectSound_CreateSoundBuffer(void *p, const DWORD *desc, Voice **out, void *unk) {
     { static int nl; if (nl++ < 40 && ini_int(L"debug", L"verbose", 0)) LOG("ds: CreateSoundBuffer size=%lu flags=%08lX bytes=%lu fmt=%p mixbins=%p inputbin=%lu", desc[0], desc[1], desc[2], (void *)(uintptr_t)desc[3], (void *)(uintptr_t)desc[4], desc[0] >= 24 ? desc[5] : 0xFFFFFFFF); }
     ds_init();
@@ -797,7 +799,7 @@ static HRESULT STDC Calc_Calculate3D(void *a, void *b) {
 static LONGLONG qpc_ms(void);
 static HRESULT STDC Stream_Pause(Voice *v, DWORD pause) {
     if (v->env_done && pause == 0) { static int np; if (np++ < 100 && g_verbose) LOG("ds: Pause(0) on envelope-stopped stream %p (stays silent until Flush)", v); }
-    { if (g_verbose && ini_int(L"debug", L"log_wavereads", 0)) LOG("ds: stream %p Pause(%lu) active=%d queued=%d t=%lld", v, pause, v->s_active, (int)v->packets.size(), qpc_ms()); } LOCKED(v->paused = (pause != 0)); return 0; }
+    { if (g_verbose && ini_int(L"debug", L"log_wavereads", 0)) LOG("ds: stream %p Pause(%lu) active=%d queued=%d t=%lld", v, pause, v->s_active, (int)v->packets.size(), qpc_ms()); } LOCKED(v->paused = (pause != 0); v->synch = pause == 2 /* DSSTREAMPAUSE_SYNCHPLAYBACK */); return 0; }
 static DWORD STDC sample_clock_value(void);
 static HRESULT STDC Stream_FlushEx(Voice *v, LONGLONG ts, DWORD flags) {
     { static int nl; if ((nl++ < 40 && g_verbose) || (g_verbose && ini_int(L"debug", L"log_wavereads", 0))) { char st[256]; int n = 0, k = 0; DWORD *sp = (DWORD *)_AddressOfReturnAddress();
@@ -810,12 +812,16 @@ static HRESULT STDC Stream_FlushEx(Voice *v, LONGLONG ts, DWORD flags) {
     flush_stream(v); return 0; }
 
 #define D(name, fn) { name, (void *)fn }
+static HRESULT STDC DirectSoundCreateStream(const DWORD *desc, Voice **out) { return IDirectSound_CreateSoundStream(nullptr, desc, out, nullptr); }
+/* starts everything paused with SYNCHPLAYBACK in the same instant */
+static HRESULT STDC IDirectSound_SynchPlayback(void *p) { LOCKED(for (Voice *v : g_voices) if (v->synch) { v->synch = false; v->paused = false; }); return S_OK; }
 static const HookImpl g_ds[] = {
     D("DirectSoundCreate", DirectSoundCreate), D("DirectSoundDoWork", DirectSoundDoWork), D("DirectSoundUseFullHRTF", DirectSoundUseFullHRTF),
     D("IDirectSound_Release", IDirectSound_Release), D("IDirectSound_DownloadEffectsImage", IDirectSound_DownloadEffectsImage),
     D("IDirectSound_SetMixBinHeadroom", IDirectSound_SetMixBinHeadroom), D("IDirectSound_CommitDeferredSettings", IDirectSound_CommitDeferredSettings),
     D("IDirectSound_SetI3DL2Listener", IDirectSound_SetI3DL2Listener), D("IDirectSound_CreateSoundBuffer", IDirectSound_CreateSoundBuffer),
-    D("IDirectSound_CreateSoundStream", IDirectSound_CreateSoundStream),
+    D("IDirectSound_CreateSoundStream", IDirectSound_CreateSoundStream), D("DirectSoundCreateStream", DirectSoundCreateStream),
+    D("IDirectSound_SynchPlayback", IDirectSound_SynchPlayback),
     D("IDirectSoundBuffer_Release", IDirectSoundBuffer_Release), D("IDirectSoundBuffer_SetVolume", Voice_SetVolume), D("IDirectSoundBuffer_SetPitch", Voice_SetPitch),
     D("IDirectSoundBuffer_SetFrequency", Voice_SetFrequency), D("IDirectSoundBuffer_SetHeadroom", Voice_SetHeadroom),
     D("IDirectSoundBuffer_SetMixBinVolumes_8", Voice_SetMixBinVolumes), D("IDirectSoundBuffer_SetMixBins", Voice_SetMixBins),
