@@ -48,6 +48,8 @@ Scripted removal: `Uninstall.exe /uninstall /S [/delsaves]`.
 
 - **Widescreen 16:9** uses the game's own wide mode: wider view and adapted HUD. The 4:3 menus and hint
   screens are filled to the full width too (both can be switched off).
+- **60 fps**: choose 30 fps (the original) or 60 fps under *Video > Frame Rate* in the game window, also while
+  playing.
 - **Video menu** (in the game window): internal resolution from 1x (640×480) up to 6x, aspect ratio,
   upscale filter, FXAA, contrast-adaptive sharpening, anisotropic filtering.
 - **Alt+Enter**: borderless fullscreen. **F12**: screenshot.
