@@ -32,11 +32,17 @@ About 2.7 GB of disk space is needed.
 
 - No admin rights are needed. The default folder is `%USERPROFILE%\Games\Grabbed by the Ghoulies`.
 - Saves and settings are kept next to the game. Uninstalling asks whether to keep them.
-- Running the setup again on an install, with the game box left empty, only updates the PC files.
 
 Scripted install:
 `"Grabbed by the Ghoulies Setup.exe" /S /source <iso|folder> /dir <folder> [/nodesktop] [/nostartmenu]`.
 Scripted removal: `Uninstall.exe /uninstall /S [/delsaves]`.
+
+### Updating
+
+1. Download the newest `Grabbed-by-the-Ghoulies-PC-Setup.exe` from the
+   [releases page](https://github.com/kingzmanh/grabbed-by-the-ghoulies-pc/releases/latest) and close the game.
+2. Run it and choose the folder the game is installed in.
+3. Leave the game box empty and press **Update**. Saves and settings are kept.
 
 ## Playing
 
