@@ -38,6 +38,7 @@
 #define ADDR_XAPI_GAMEPAD_TYPE   0x001FCDC8   /* XAPILIB__g_DeviceType_Gamepad */
 #define ADDR_XAPI_MOUNT_UTILITY  0x0014BFCF   /* XMountUtilityDrive (stdcall, 4) */
 #define ADDR_XAPI_FORMAT_UTILITY 0x0014C0D4   /* XFormatUtilityDrive (stdcall, 0) */
+#define ADDR_XAPI_VERIFY_MEDIA   0x00150E37   /* XapiInitProcess' "genuine DVD in the drive" check (no arguments, NTSTATUS) */
 #define ADDR_DS_GP_RESIDENT      0x001E34E0   /* Microsoft's resident GP DSP program in DSound (plain words) */
 #define DS_GP_RESIDENT_SIZE      0x5CC
 #define ADDR_DS_I3DL2_CONVERT    0x001C6AD8   /* DSound I3DL2 listener -> reverb parameters (stdcall: listener, buffer) */

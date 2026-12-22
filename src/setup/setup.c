@@ -536,7 +536,7 @@ static DWORD WINAPI install_thread(void *arg) {
     if (RegCreateKeyExW(HKEY_CURRENT_USER, UNINST_KEY, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL) == ERROR_SUCCESS) {
         wchar_t u[MAX_PATH * 2 + 32]; path_join(p, j->dir, UNINST_EXE); swprintf(u, MAX_PATH * 2 + 32, L"\"%s\" /uninstall", p);
         reg_set_sz(k, L"DisplayName", APP_NAME L" (PC)"); reg_set_sz(k, L"DisplayIcon", icon); reg_set_sz(k, L"UninstallString", u);
-        reg_set_sz(k, L"InstallLocation", j->dir); reg_set_sz(k, L"Publisher", GAME_NAME L" PC port"); reg_set_sz(k, L"DisplayVersion", L"1.0");
+        reg_set_sz(k, L"InstallLocation", j->dir); reg_set_sz(k, L"Publisher", GAME_NAME L" PC port"); reg_set_sz(k, L"DisplayVersion", L"1.0.1");
         reg_set_dw(k, L"NoModify", 1); reg_set_dw(k, L"NoRepair", 1); reg_set_dw(k, L"EstimatedSize", (DWORD)(dir_size(j->dir) >> 10));
         RegCloseKey(k);
     }

@@ -18,6 +18,7 @@ typedef struct { uint32_t addr; const char *lib, *name, *cc; unsigned stack; } H
 static const HookSym g_extra[] = {
     { ADDR_XAPI_MOUNT_UTILITY, "XAPILIB", "XMountUtilityDrive", "stdcall", 4 },
     { ADDR_XAPI_FORMAT_UTILITY, "XAPILIB", "XFormatUtilityDrive", "stdcall", 0 },
+    { ADDR_XAPI_VERIFY_MEDIA, "XAPILIB", "XapiVerifyMediaInDrive", "stdcall", 0 },
 };
 static const HookSym *g_all[512]; static int g_nall;
 

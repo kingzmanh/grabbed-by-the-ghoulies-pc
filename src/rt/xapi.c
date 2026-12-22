@@ -25,6 +25,10 @@ static BOOL WINAPI x_XMountUtilityDrive(BOOL format_clean) {
     return TRUE;
 }
 static BOOL WINAPI x_XFormatUtilityDrive(void) { return TRUE; }
+/* XAPI's startup check of the physical disc (SCSI authentication page + signed security block); on failure the title
+ * returns to the dashboard before it starts. The PC runs from extracted files and has no Xbox drive. Clean dumps need
+ * this: many dumps have the check patched out in default.xbe itself (byte at 0x15106F: 7D -> EB). */
+static LONG WINAPI x_XapiVerifyMediaInDrive(void) { return 0; }
 
 /* ---------- input ---------- */
 #define GAMEPAD_TYPE ((uint32_t)ADDR_XAPI_GAMEPAD_TYPE)   /* XAPILIB__g_DeviceType_Gamepad */
@@ -139,6 +143,7 @@ static const HookImpl g_xapi[] = {
     { "QueryPerformanceFrequency", (void *)x_QueryPerformanceFrequency },
     { "XMountUtilityDrive", (void *)x_XMountUtilityDrive },
     { "XFormatUtilityDrive", (void *)x_XFormatUtilityDrive },
+    { "XapiVerifyMediaInDrive", (void *)x_XapiVerifyMediaInDrive },
     { "XInitDevices", (void *)x_XInitDevices },
     { "XGetDevices", (void *)x_XGetDevices },
     { "XGetDeviceChanges", (void *)x_XGetDeviceChanges },
